@@ -10,16 +10,22 @@
  *
  * La versión de las cachés sale del propio `?v=` con el que se registra el
  * worker (`cacheBust('/sw.js')`), así que cada despliegue instala un worker
- * nuevo, purga las cachés de builds anteriores y no puede quedar HTML viejo
- * servido desde disco.
+ * nuevo, purga solo las cachés de builds anteriores del Gateway y no puede
+ * quedar HTML viejo servido desde disco. El prefijo propio evita tocar las
+ * cachés de los otros sitios de Aletheia en el mismo origen.
  */
 
 const VERSION = new URL(self.location.href).searchParams.get('v') || 'dev';
-const SHELL_CACHE = `aletheia-shell-${VERSION}`;
-const DATA_CACHE = `aletheia-data-${VERSION}`;
+const CACHE_PREFIX = 'aletheia-gateway';
+const SHELL_CACHE = `${CACHE_PREFIX}-shell-${VERSION}`;
+const DATA_CACHE = `${CACHE_PREFIX}-data-${VERSION}`;
 const KEEP = [SHELL_CACHE, DATA_CACHE];
 
-const PRECACHE = ['/', '/projection', '/manifest.webmanifest', '/favicon.svg', '/icon.svg'];
+// El worker vive en /<repo>/sw.js. El scope da la base real, así que las rutas
+// funcionan tanto en GitHub Pages (/aletheia-gateway/) como en un dominio raíz.
+const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, '');
+const ROOT = `${BASE}/`;
+const PRECACHE = [ROOT, `${BASE}/projection`, `${BASE}/manifest.webmanifest`, `${BASE}/favicon.svg`, `${BASE}/icon.svg`];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -35,7 +41,19 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => !KEEP.includes(k)).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter(
+              (k) =>
+                !KEEP.includes(k) &&
+                (k.startsWith(`${CACHE_PREFIX}-`) ||
+                  k.startsWith('aletheia-shell-') ||
+                  k.startsWith('aletheia-data-')),
+            )
+            .map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -72,7 +90,7 @@ function networkFirstShell(request) {
       const cachesFor = await caches.open(SHELL_CACHE);
       const exacto = await cachesFor.match(request);
       if (exacto) return exacto;
-      const shell = await caches.match('/');
+      const shell = await caches.match(ROOT);
       return shell || Response.error();
     });
 }
@@ -95,7 +113,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Datos JSON: cache-first (cada `?v=` distinto se cachea aparte).
-  if (url.pathname.startsWith('/data/')) {
+  if (url.pathname.startsWith(`${BASE}/data/`)) {
     event.respondWith(cacheFirst(request, DATA_CACHE));
     return;
   }
