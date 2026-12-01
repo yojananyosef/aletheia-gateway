@@ -10,13 +10,15 @@
  *
  * La versión de las cachés sale del propio `?v=` con el que se registra el
  * worker (`cacheBust('/sw.js')`), así que cada despliegue instala un worker
- * nuevo, purga las cachés de builds anteriores y no puede quedar HTML viejo
- * servido desde disco.
+ * nuevo, purga solo las cachés de builds anteriores del Gateway y no puede
+ * quedar HTML viejo servido desde disco. El prefijo propio evita tocar las
+ * cachés de los otros sitios de Aletheia en el mismo origen.
  */
 
 const VERSION = new URL(self.location.href).searchParams.get('v') || 'dev';
-const SHELL_CACHE = `aletheia-shell-${VERSION}`;
-const DATA_CACHE = `aletheia-data-${VERSION}`;
+const CACHE_PREFIX = 'aletheia-gateway';
+const SHELL_CACHE = `${CACHE_PREFIX}-shell-${VERSION}`;
+const DATA_CACHE = `${CACHE_PREFIX}-data-${VERSION}`;
 const KEEP = [SHELL_CACHE, DATA_CACHE];
 
 // El worker vive en /<repo>/sw.js. El scope da la base real, así que las rutas
@@ -39,7 +41,19 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => !KEEP.includes(k)).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter(
+              (k) =>
+                !KEEP.includes(k) &&
+                (k.startsWith(`${CACHE_PREFIX}-`) ||
+                  k.startsWith('aletheia-shell-') ||
+                  k.startsWith('aletheia-data-')),
+            )
+            .map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
